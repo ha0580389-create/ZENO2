@@ -1,0 +1,99 @@
+name: Import Kingsmoor project
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Kingsmoor-Kood-v1.1.zip"
+      - ".github/workflows/import-project.yml"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Extract project safely
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os, re, stat, zipfile
+          from pathlib import PurePosixPath
+          from pathlib import Path
+
+          archive = Path("Kingsmoor-Kood-v1.1.zip")
+          destination = Path("Kingsmoor-Kood-v1.1")
+          if not archive.is_file():
+              raise SystemExit("Archive Kingsmoor-Kood-v1.1.zip not found in repository root.")
+
+          blocked_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv", ".idea", ".vscode", ".next", "dist", "build", ".gradle"}
+          blocked_names = {".env", ".env.local", ".env.production", ".npmrc", ".pypirc"}
+          files, total = [], 0
+          destination.mkdir(exist_ok=True)
+
+          with zipfile.ZipFile(archive) as z:
+              infos = z.infolist()
+              if len(infos) > 10000:
+                  raise SystemExit("Archive rejected: more than 10,000 entries.")
+              for info in infos:
+                  raw = info.filename.replace("\\", "/")
+                  p = PurePosixPath(raw)
+                  if p.is_absolute() or ".." in p.parts or not p.parts:
+                      raise SystemExit("Unsafe path in archive: " + raw)
+                  if any(part in blocked_dirs for part in p.parts):
+                      continue
+                  if p.name in blocked_names or (p.name.startswith(".env.") and p.name != ".env.example"):
+                      continue
+                  mode = info.external_attr >> 16
+                  if stat.S_ISLNK(mode):
+                      raise SystemExit("Symlink rejected: " + raw)
+                  if info.is_dir():
+                      (destination / Path(*p.parts)).mkdir(parents=True, exist_ok=True)
+                      continue
+                  if info.file_size > 100 * 1024 * 1024:
+                      raise SystemExit("File too large: " + raw)
+                  total += info.file_size
+                  if total > 500 * 1024 * 1024:
+                      raise SystemExit("Archive expands beyond 500 MB.")
+                  target = destination / Path(*p.parts)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with z.open(info) as source, target.open("wb") as out:
+                      while True:
+                          chunk = source.read(1024 * 1024)
+                          if not chunk: break
+                          out.write(chunk)
+                  files.append((str(target.relative_to(destination)), info.file_size))
+
+          if not files:
+              raise SystemExit("No project files were extracted.")
+          lines = [
+              "# Imported project manifest",
+              "",
+              "Source archive: `Kingsmoor-Kood-v1.1.zip`",
+              f"Extracted files: {len(files)}",
+              f"Uncompressed size: {total:,} bytes",
+              "",
+              "Sensitive environment files and dependency/build caches were excluded.",
+              "",
+              "| File | Size (bytes) |",
+              "|---|---:|",
+          ]
+          for name, size in sorted(files):
+              lines.append(f"| `{name}` | {size} |")
+          (destination / "PROJECT-MANIFEST.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print(f"Extracted {len(files)} project files ({total} bytes) into {destination}/")
+          PY
+      - name: Commit extracted project
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Kingsmoor-Kood-v1.1
+          if git diff --cached --quiet; then
+            echo "No extracted file changes."
+          else
+            git commit -m "Extract Kingsmoor Kood v1.1 project"
+            git push
+          fi
