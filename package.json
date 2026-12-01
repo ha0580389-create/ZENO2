@@ -1,9 +1,0 @@
-{
-  "name": "zeno-bootstrap",
-  "version": "1.2.0",
-  "private": true,
-  "scripts": {
-    "check": "node --check scripts/restore.js",
-    "start": "node scripts/restore.js && node server.js"
-  }
-}
